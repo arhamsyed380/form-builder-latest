@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF Parser & Data Manager</title>
+  <style>
+    body { 
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+      max-width: 900px; 
+      margin: 0 auto; 
+      padding: 20px; 
+      background-color: #f5f6fa;
+    }
+    .container {
+      background: white;
+      border-radius: 10px;
+      padding: 30px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    h1, h3 { color: #2f3542; }
+    h3 { border-bottom: 2px solid #f1f2f6; padding-bottom: 10px; margin-top: 30px; }
+    .section { margin-bottom: 30px; }
+    .upload-area { 
+      border: 2px dashed #a4b0be; padding: 30px; text-align: center; 
+      border-radius: 10px; background: #f8f9fa;
+    }
+    input, textarea { width: 100%; padding: 10px; margin: 10px 0; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box; }
+    .btn-group { display: flex; gap: 10px; margin-top: 5px; }
+    button {
+      background: #3742fa; color: white; border: none; padding: 12px 24px;
+      border-radius: 5px; cursor: pointer; font-weight: 600; flex: 1;
+    }
+    button.secondary { background: #2ed573; }
+    button.dark { background: #2f3542; }
+    button.orange { background: #ffa502; color: black; }
+    
+    .result { margin-top: 15px; padding: 15px; border-radius: 8px; display: none; overflow-x: auto; max-height: 400px; }
+    .success { background: #d1f2eb; color: #0e6b56; }
+    .error { background: #fadbd8; color: #943126; }
+    .info { background: #eccc68; color: #5c4004; }
+    
+    .doc-item {
+      background: #fff; border: 1px solid #ddd; margin: 5px 0; padding: 10px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>PDF Parser & Combiner</h1>
+
+   
+    <div class="section">
+      <h3>1. Upload PDF</h3>
+      <div class="upload-area">
+        <form id="uploadForm">
+          <input type="file" name="pdf" id="pdfFile" accept="application/pdf" required />
+          <button type="submit"> Upload & Parse</button>
+        </form>
+      </div>
+      <div id="uploadResult" class="result"></div>
+    </div>
+
+    <div class="section">
+      <h3>1.5 Available Documents</h3>
+      <button id="btnListDocs" class="secondary">Refresh List</button>
+      <div id="listResult" class="result"></div>
+    </div>
+    
+    <div class="section">
+      <h3>2. Inspect & Download</h3>
+      <input id="documentIdInput" placeholder="Enter document ID" />
+      <div class="btn-group">
+        <button id="btnFetchParsed">Parsed Text</button>
+        <button id="btnFetchCombined" class="secondary">Combined JSON</button>
+        
+        <button id="btnDownloadPdf" class="orange"> Download Combined PDF</button>
+      </div>
+      <div id="fetchResult" class="result"></div>
+    </div>
+
+    <div class="section">
+      <h3>3. Submit User Data</h3>
+      <input id="fillDocId" placeholder="Document ID" />
+      <textarea id="fillDataJson" placeholder='{"clientName": "John Doe", "notes": "Approved"}'></textarea>
+      <button id="btnSaveFilled" class="dark">Save User Data</button>
+      <div id="saveResult" class="result"></div>
+    </div>
+  </div>
+  
+  <script>
+    function updateUI(id, type, html) {
+      const el = document.getElementById(id);
+      el.style.display = 'block'; el.className = `result ${type}`;
+      el.innerHTML = typeof html === 'object' ? `<pre>${JSON.stringify(html, null, 2)}</pre>` : html;
+    }
+
+    window.fillId = function(id) {
+      document.getElementById('documentIdInput').value = id;
+      document.getElementById('fillDocId').value = id;
+    }
+
+    
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData();
+      fd.append('pdf', document.getElementById('pdfFile').files[0]);
+      
+      try {
+        const res = await fetch('/upload', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (data.status === 'success') {
+          fillId(data.documentId);
+          updateUI('uploadResult', 'success', `Uploaded! ID: ${data.documentId}`);
+        } else updateUI('uploadResult', 'error', data.error);
+      } catch (err) { updateUI('uploadResult', 'error', err.message); }
+    });
+
+   
+    document.getElementById('btnListDocs').addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/documents/list-ids');
+        const data = await res.json();
+        let html = data.data.map(d => 
+          `<div class="doc-item"><span>${d.originalFilename}</span><button onclick="fillId('${d._id}')" style="width:auto;padding:5px;">Use ID</button></div>`
+        ).join('');
+        updateUI('listResult', 'success', html || 'No docs found.');
+      } catch (err) { updateUI('listResult', 'error', err.message); }
+    });
+
+    
+    document.getElementById('btnFetchParsed').addEventListener('click', async () => {
+      const id = document.getElementById('documentIdInput').value;
+      if(!id) return alert("Enter ID");
+      const res = await fetch(`/api/documents/${id}/parsed-text`);
+      updateUI('fetchResult', res.ok ? 'success' : 'error', await res.json());
+    });
+
+    
+    document.getElementById('btnSaveFilled').addEventListener('click', async () => {
+      const id = document.getElementById('fillDocId').value;
+      try {
+        const filledData = JSON.parse(document.getElementById('fillDataJson').value);
+        const res = await fetch('/api/user-filled-data', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ documentId: id, filledData })
+        });
+        updateUI('saveResult', res.ok ? 'success' : 'error', await res.json());
+      } catch (err) { updateUI('saveResult', 'error', 'Invalid JSON or Error: ' + err.message); }
+    });
+
+   
+    document.getElementById('btnDownloadPdf').addEventListener('click', async () => {
+      const id = document.getElementById('documentIdInput').value;
+      if(!id) return alert("Enter Document ID first");
+      
+      updateUI('fetchResult', 'info', 'Generating PDF...');
+      
+      try {
+        const res = await fetch(`/api/documents/${id}/download`);
+        
+        if (res.status === 200) {
+         
+          const blob = await res.blob();
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `Combined_${id}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          updateUI('fetchResult', 'success', 'PDF Downloaded successfully!');
+        } else {
+          const err = await res.json();
+          updateUI('fetchResult', 'error', err.error || 'Failed to download');
+        }
+      } catch (err) {
+        updateUI('fetchResult', 'error', err.message);
+      }
+    });
+  </script>
+</body>
+</html>
